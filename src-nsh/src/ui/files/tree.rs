@@ -5,7 +5,6 @@ use crate::{
     workspace::TreeStatus,
 };
 
-const CHECK_WIDTH: f32 = 42.0;
 const SIZE_WIDTH: f32 = 92.0;
 const COUNT_WIDTH: f32 = 80.0;
 const SHARE_WIDTH: f32 = 124.0;
@@ -273,7 +272,7 @@ fn item(store: Store, state: &Workspace, entry: &TreeRow) -> View {
     let kind = if folder { "folder" } else { "file" };
     let name = item.key.name();
     let check_key = item.key.clone();
-    let press_key = item.key.clone();
+    let expand_key = item.key.key.clone();
     let fraction = parent_bytes.map(|parent| {
         if parent == 0 {
             0.0
@@ -306,22 +305,49 @@ fn item(store: Store, state: &Workspace, entry: &TreeRow) -> View {
         .border_color(LINE)
         .bg(if selected { SELECTED } else { SURFACE })
         .child(
-            row()
-                .w(px(CHECK_WIDTH))
+            row_checkbox(
+                &format!("tree-check-{kind}-{}", item.key.key),
+                crate::lf!("选择 {}", name),
+                selected,
+                false,
+            )
+            .disabled(disabled)
+            .on_change(move |_: &bool| {
+                store.change(|state| state.select_tree_node(check_key.clone()))
+            }),
+        )
+        .child(
+            view()
+                .ml(px(depth.min(8) as f32 * 14.0))
+                .w(px(20.0))
                 .flex_shrink_0()
-                .justify_center()
-                .child(
-                    checkbox(
-                        &format!("tree-check-{kind}-{}", item.key.key),
-                        crate::lf!("选择 {}", name),
-                        selected,
-                        false,
+                .when(expandable, |slot| {
+                    slot.child(
+                        button(
+                            &format!("tree-expand-{}", item.key.key),
+                            if expanded {
+                                t("折叠文件夹")
+                            } else {
+                                t("展开文件夹")
+                            },
+                        )
+                        .w(px(20.0))
+                        .h(px(32.0))
+                        .disabled(disabled)
+                        .child(icon(
+                            if expanded {
+                                "chevron-down"
+                            } else {
+                                "chevron-right"
+                            },
+                            13.0,
+                            MUTED,
+                        ))
+                        .on_press(
+                            store.action(move |state| state.toggle_tree_folder(expand_key.clone())),
+                        ),
                     )
-                    .disabled(disabled)
-                    .on_change(move |_: &bool| {
-                        store.change(|state| state.select_tree_node(check_key.clone()))
-                    }),
-                ),
+                }),
         )
         .child(
             row()
@@ -342,61 +368,48 @@ fn item(store: Store, state: &Workspace, entry: &TreeRow) -> View {
                 .flex_1()
                 .min_w_0()
                 .justify_start()
-                .pl(px(depth.min(8) as f32 * 14.0))
-                .gap(px(6.0))
-                .child(row().w(px(14.0)).flex_shrink_0().when(expandable, |r| {
-                    r.child(icon(
-                        if expanded {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        13.0,
-                        MUTED,
-                    ))
-                }))
-                .child(object_icon(&item.key.key, folder, 16.0))
-                .child(label(name.to_owned(), 12.0, TEXT).min_w_0().truncate())
-                .on_press(store.action(move |state| {
-                    if expandable {
-                        state.toggle_tree_folder(press_key.key.clone());
-                    } else {
-                        state.inspect_tree_node(press_key.clone());
-                    }
-                })),
-        )
-        .child(stat_column(SIZE_WIDTH, size).when(calculating, |cell| {
-            cell.test_id(&format!("tree-size-pending-{}", item.key.key))
-        }))
-        .child(stat_column(
-            COUNT_WIDTH,
-            if unknown {
-                "—".into()
-            } else {
-                item.totals.objects.to_string()
-            },
-        ))
-        .child(
-            row()
-                .w(px(SHARE_WIDTH))
-                .flex_shrink_0()
-                .justify_end()
-                .pr(px(12.0))
-                .gap(px(6.0))
-                .when(fraction.is_some(), |cell| {
-                    cell.child(
-                        progress(
-                            fraction.unwrap_or_default() as f32,
-                            if folder { FOLDER } else { ACCENT },
-                        )
-                        .w(px(49.0)),
-                    )
-                })
+                .on_press(object_press(store, item.key.key.clone(), folder))
                 .child(
                     row()
-                        .w(px(44.0))
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(6.0))
+                        .child(object_icon(&item.key.key, folder, 16.0))
+                        .child(label(name.to_owned(), 12.0, TEXT).min_w_0().truncate()),
+                )
+                .child(stat_column(SIZE_WIDTH, size).when(calculating, |cell| {
+                    cell.test_id(&format!("tree-size-pending-{}", item.key.key))
+                }))
+                .child(stat_column(
+                    COUNT_WIDTH,
+                    if unknown {
+                        "—".into()
+                    } else {
+                        item.totals.objects.to_string()
+                    },
+                ))
+                .child(
+                    row()
+                        .w(px(SHARE_WIDTH))
+                        .flex_shrink_0()
                         .justify_end()
-                        .child(label(share, 11.0, MUTED)),
+                        .pr(px(12.0))
+                        .gap(px(6.0))
+                        .when(fraction.is_some(), |cell| {
+                            cell.child(
+                                progress(
+                                    fraction.unwrap_or_default() as f32,
+                                    if folder { FOLDER } else { ACCENT },
+                                )
+                                .w(px(49.0)),
+                            )
+                        })
+                        .child(
+                            row()
+                                .w(px(44.0))
+                                .justify_end()
+                                .child(label(share, 11.0, MUTED)),
+                        ),
                 ),
         )
 }

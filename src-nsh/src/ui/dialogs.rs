@@ -245,7 +245,7 @@ fn form(store: Store, state: &Workspace, dialog: &Dialog) -> Option<AnyElement> 
         ),
         Dialog::Help => column().gap(px(10.0)).child([
             t("① 添加账户：填写 Access Key 和 Secret Key。MinIO 等服务可以配置 Endpoint 和路径风格。"),
-            t("② 选择存储桶，双击文件夹浏览。选择文件后可下载、复制、分享或删除。"),
+            t("② 单击文件夹进入，单击文件查看详情。用复选框选择项目，右键单击路径节点可复制完整路径。"),
             t("③ 使用 ⌘ / Ctrl + F 搜索，Escape 关闭弹窗或取消选择。"),
             t("删除目录会同时删除其中所有文件和子目录。分享链接有效期 1 小时。传输活动支持暂停、继续和失败重试；关闭应用后，再次打开可从断点继续。"),
             t("首次使用需具备相应的 S3 权限；Ubuntu 需启动支持 Secret Service 的密钥库。"),

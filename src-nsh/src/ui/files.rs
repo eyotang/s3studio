@@ -5,7 +5,13 @@ use crate::{
     model::{self, FileAction},
     workspace::ObjectView,
 };
+use nsh_core::{
+    desktop::MenuRole,
+    element::desktop::{MenuItem, popup_menu_at},
+};
 use s3_studio_core::s3::S3Object;
+
+const CHECK_WIDTH: f32 = 42.0;
 
 pub(super) fn browser(store: Store, search: ElementRef) -> View {
     let visible = computed(move || store.read(Workspace::visible));
@@ -106,6 +112,8 @@ pub(super) fn browser(store: Store, search: ElementRef) -> View {
 
 fn search_field(store: Store, search: ElementRef) -> View {
     let focused = signal(false);
+    let selection = stored(Selection::default());
+    let input = search.clone();
     effect(move || {
         if focused.get() {
             on_key_with(
@@ -170,6 +178,16 @@ fn search_field(store: Store, search: ElementRef) -> View {
             .bg(AdaptiveColor::TRANSPARENT)
             .on_focus(move || focused.set(true))
             .on_blur(move || focused.set(false))
+            .on_selection_change(move |range: &Selection| {
+                selection.replace(*range);
+            })
+            .on_context_menu(move |event: &ContextMenuEvent| {
+                let items = search_menu(store, input.clone(), selection.get());
+                if !focused.get_untracked() {
+                    input.focus();
+                }
+                drop(popup_menu_at(items, event.page_position));
+            })
             .on_change(move |value: &str| store.set_search(value))
             .on_submit(move |value: &str| store.change(|state| state.locate_search(value))),
         )
@@ -187,6 +205,58 @@ fn search_field(store: Store, search: ElementRef) -> View {
         ))
 }
 
+fn search_menu(store: Store, field: ElementRef, range: Selection) -> Vec<MenuItem> {
+    // Snapshot before focus moves to the popup. NSH reports UTF-16 offsets.
+    let caret = range.start.min(range.end);
+    let mut remaining = store.read(|s| s.search.clone());
+    let start = nsh_core::text_edit::utf16_to_byte(&remaining, caret);
+    let end = nsh_core::text_edit::utf16_to_byte(&remaining, range.start.max(range.end));
+    let text: String = remaining.drain(start..end).collect();
+    let no_selection = text.is_empty();
+    vec![
+        MenuItem::role(MenuRole::Undo).label(t("撤销")),
+        MenuItem::role(MenuRole::Redo).label(t("重做")),
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::Cut)
+            .label(t("剪切"))
+            .disabled(no_selection),
+        copy_path_item(store, text)
+            .shortcut("mod+c")
+            .disabled(no_selection),
+        MenuItem::role(MenuRole::Paste).label(t("粘贴")),
+        MenuItem::new(t("删除"))
+            .disabled(no_selection)
+            .on_select(move || {
+                store.set_search(&remaining);
+                field.set_selection(caret, caret);
+            }),
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::SelectAll).label(t("全选")),
+    ]
+}
+
+fn copy_path_item(store: Store, path: String) -> MenuItem {
+    MenuItem::new(t("复制")).on_select(move || {
+        set_clipboard(path.clone());
+        let path = path.clone();
+        spawn(async move {
+            // NSH writes have no result. Let Wayland publish the new offer before reading it.
+            next_frame().await;
+            if clipboard_string().await != path {
+                store.change(|s| s.error = t("无法将路径复制到剪贴板。").into());
+            }
+        });
+    })
+}
+
+fn path_menu(store: Store, bucket: &str, prefix: &str) -> impl Fn(&ContextMenuEvent) + use<> {
+    let path = format!("s3://{bucket}/{prefix}");
+    move |event| {
+        let copy = copy_path_item(store, path.clone());
+        drop(popup_menu_at(vec![copy], event.page_position));
+    }
+}
+
 fn toolbar(store: Store, state: &Workspace) -> View {
     let mut crumbs = row().h(px(34.0)).gap(px(3.0)).flex_shrink_0().child(
         button("root-directory", t("根目录"))
@@ -195,6 +265,7 @@ fn toolbar(store: Store, state: &Workspace) -> View {
             .disabled(state.bucket.is_empty() || state.is_busy())
             .child(icon("hard-drive", 15.0, MUTED))
             .child(label(t("根目录"), 11.0, MUTED))
+            .on_context_menu(path_menu(store, &state.bucket, ""))
             .on_press(store.action(|state| state.navigate(state.bucket.clone(), String::new()))),
     );
     // Empty S3 path components have their own clickable slash.
@@ -214,6 +285,7 @@ fn toolbar(store: Store, state: &Workspace) -> View {
                 .px(px(4.0))
                 .disabled(state.is_busy())
                 .child(label(title.to_owned(), 11.0, TEXT).flex_shrink_0())
+                .on_context_menu(path_menu(store, &state.bucket, &target))
                 .on_press(
                     store.action(move |state| state.navigate(state.bucket.clone(), target.clone())),
                 ),
@@ -272,10 +344,7 @@ fn toolbar(store: Store, state: &Workspace) -> View {
                     icon_button("toggle-info", t("对象详情"), "info")
                         .selected(state.show_info)
                         .selected_style(|s| s.bg(SELECTED))
-                        .on_press(store.action(|state| {
-                            state.show_info = !state.show_info;
-                            state.selection_changed();
-                        })),
+                        .on_press(store.action(Workspace::toggle_info)),
                 ),
         )
 }
@@ -332,8 +401,8 @@ fn selection_actions(store: Store, state: &Workspace) -> Option<View> {
                 )
                 .disabled(busy)
                 .on_press(store.action(|s| {
-                    if s.first().is_some_and(|o| !o.folder) {
-                        s.download()
+                    if let Some(object) = s.first().filter(|o| !o.folder) {
+                        s.download(object)
                     } else {
                         s.open_dialog(Dialog::Files(FileAction::Download))
                     }
@@ -588,6 +657,20 @@ fn empty_state(store: Store, state: &Workspace) -> View {
         })
 }
 
+fn row_checkbox(
+    id: &str,
+    title: impl Into<SharedString>,
+    checked: bool,
+    mixed: bool,
+) -> nsh_base::CheckboxElement {
+    checkbox(id, title, checked, mixed)
+        .w(px(CHECK_WIDTH))
+        .h_full()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+}
+
 fn table_header(store: Store, state: &Workspace, visible: &[S3Object], compact: bool) -> View {
     let count = visible
         .iter()
@@ -600,24 +683,9 @@ fn table_header(store: Store, state: &Workspace, visible: &[S3Object], compact: 
         .border_y(px(1.0))
         .border_color(LINE)
         .child(
-            row().w(px(42.0)).justify_center().flex_shrink_0().child(
-                checkbox("select-all", t("选择当前可见对象"), all, count > 0 && !all)
-                    .disabled(state.is_busy())
-                    .on_change(move |next: &bool| {
-                        store.change(|state| {
-                            state.selected = if *next {
-                                state
-                                    .visible()
-                                    .into_iter()
-                                    .map(|object| object.key)
-                                    .collect()
-                            } else {
-                                Default::default()
-                            };
-                            state.selection_changed();
-                        })
-                    }),
-            ),
+            row_checkbox("select-all", t("选择当前可见对象"), all, count > 0 && !all)
+                .disabled(state.is_busy())
+                .on_change(move |next: &bool| store.change(|state| state.select_all(*next))),
         )
         .child(
             row()
@@ -668,7 +736,7 @@ fn sort_button(
 fn object_row(store: Store, state: &Workspace, object: &S3Object, compact: bool) -> AnyElement {
     let key = object.key.clone();
     let check_key = key.clone();
-    let info_key = key.clone();
+    let folder = object.folder;
     let name = model::object_name(&key, &state.prefix).to_owned();
     let selected = state.selected.contains(&key);
     let disabled = state.is_busy();
@@ -678,16 +746,14 @@ fn object_row(store: Store, state: &Workspace, object: &S3Object, compact: bool)
         .border_color(LINE)
         .bg(if selected { SELECTED } else { SURFACE })
         .child(
-            row().w(px(42.0)).justify_center().flex_shrink_0().child(
-                checkbox(
-                    &format!("object-check-{key}"),
-                    crate::lf!("选择 {}", name),
-                    selected,
-                    false,
-                )
-                .disabled(disabled)
-                .on_change(move |_: &bool| store.change(|state| state.toggle(&check_key))),
-            ),
+            row_checkbox(
+                &format!("object-check-{key}"),
+                crate::lf!("选择 {}", name),
+                selected,
+                false,
+            )
+            .disabled(disabled)
+            .on_change(move |_: &bool| store.change(|state| state.toggle(&check_key))),
         )
         .child(
             row()
@@ -718,7 +784,6 @@ fn object_row(store: Store, state: &Workspace, object: &S3Object, compact: bool)
                 )
                 .child({
                     let key = key.clone();
-                    let folder = object.folder;
                     let bytes = object.size.max(0) as u128;
                     dynamic(move || {
                         store.read_sizes(|state| {
@@ -781,7 +846,7 @@ fn object_row(store: Store, state: &Workspace, object: &S3Object, compact: bool)
             )
             .mx(px(6.0))
             .disabled(disabled)
-            .on_press(store.action(move |state| state.inspect(info_key.clone()))),
+            .on_press(store.action(move |state| state.inspect(key.clone(), folder))),
         )
         .into_element()
 }
@@ -790,6 +855,7 @@ fn card(store: Store, state: &Workspace, object: &S3Object) -> AnyElement {
     let key = object.key.clone();
     let name = model::object_name(&key, &state.prefix).to_owned();
     let selected = state.selected.contains(&key);
+    let check_label = crate::lf!("选择 {}", name);
     column()
         .p(px(5.0))
         .h(px(135.0))
@@ -811,7 +877,7 @@ fn card(store: Store, state: &Workspace, object: &S3Object) -> AnyElement {
                 .label(name.clone())
                 .disabled(state.is_busy())
                 .test_id(&format!("card-{key}"))
-                .on_press(object_press(store, key, object.folder))
+                .on_press(object_press(store, key.clone(), object.folder))
                 .child(file_icon(object, 34.0))
                 .child(label(name, 12.0, TEXT).max_w(percentage(1.0)).truncate())
                 .child(label(
@@ -822,31 +888,33 @@ fn card(store: Store, state: &Workspace, object: &S3Object) -> AnyElement {
                     },
                     10.0,
                     MUTED,
-                ))
-                .when(selected, |card| {
-                    card.child(
-                        view()
-                            .absolute()
-                            .top(px(8.0))
-                            .right(px(8.0))
-                            .child(icon("check", 14.0, ACCENT)),
-                    )
-                }),
+                )),
+        )
+        .child(
+            checkbox(&format!("card-check-{key}"), check_label, selected, false)
+                .absolute()
+                .top(px(6.0))
+                .right(px(6.0))
+                .size(px(32.0))
+                .items_center()
+                .justify_center()
+                .disabled(state.is_busy())
+                .on_change(move |_: &bool| store.change(|state| state.toggle(&key))),
         )
         .into_element()
 }
 
 fn object_press(store: Store, key: String, folder: bool) -> impl Fn(&PressEvent) {
     move |event| {
+        // The next click can land on a different row after a cached navigation.
+        if event.clicks > 1 {
+            return;
+        }
         store.change(|state| {
-            if event.clicks >= 2 {
-                if folder {
-                    state.navigate(state.bucket.clone(), key.clone());
-                } else {
-                    state.inspect(key.clone());
-                }
+            if folder {
+                state.navigate(state.bucket.clone(), key.clone());
             } else {
-                state.toggle(&key);
+                state.inspect(key.clone(), false);
             }
         })
     }
@@ -858,22 +926,19 @@ fn inspector(store: Store, state: &Workspace) -> View {
             .justify_between()
             .child(label(t("对象详情"), 12.0, TEXT).font_weight(FontWeight::MEDIUM))
             .child(
-                icon_button("close-info", t("关闭详情"), "x").on_press(store.action(|state| {
-                    state.show_info = false;
-                    state.selection_changed();
-                })),
+                icon_button("close-info", t("关闭详情"), "x")
+                    .on_press(store.action(Workspace::close_info)),
             ),
     );
-    let Some(object) = state.first() else {
-        return panel.child(label(t("选择一个对象以查看详情。"), 11.0, MUTED));
+    let Some(object) = state.inspected_object() else {
+        return panel.child(label(t("单击文件以查看详情。"), 11.0, MUTED));
     };
     let info = state.info.as_ref();
     let folder_totals =
         if object.folder && state.object_view == ObjectView::Tree && state.tree.totals.is_some() {
             state
-                .tree
-                .selected
-                .first()
+                .inspected
+                .as_ref()
                 .and_then(|key| state.tree.entry(key))
                 .map(|item| item.totals)
         } else {
@@ -965,7 +1030,11 @@ fn inspector(store: Store, state: &Workspace) -> View {
         panel.child(
             secondary("inspector-download", t("下载文件"))
                 .disabled(state.is_busy())
-                .on_press(store.action(Workspace::download)),
+                .on_press(store.action(|s| {
+                    if let Some(object) = s.inspected_object() {
+                        s.download(object);
+                    }
+                })),
         )
     })
 }

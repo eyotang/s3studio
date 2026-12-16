@@ -237,6 +237,8 @@ pub struct Workspace {
     scan_revision: u64,
     pub appearance: Appearance,
     pub show_info: bool,
+    // Inspecting a row must never change the scope of a batch action.
+    pub inspected: Option<TreeKey>,
     pub info: Option<ObjectInfo>,
     pub info_error: String,
     pub transfers: Vec<Transfer>,
@@ -300,6 +302,7 @@ impl Workspace {
             scan_revision: 0,
             appearance: crate::appearance::preference(),
             show_info: false,
+            inspected: None,
             info: None,
             info_error: String::new(),
             transfers: vec![],
@@ -430,7 +433,14 @@ impl Workspace {
         self.cancel_auto_location();
         self.selected.clear();
         self.tree.selected.clear();
-        self.selection_changed();
+        self.close_info();
+    }
+    pub fn select_all(&mut self, checked: bool) {
+        self.cancel_auto_location();
+        self.selected.clear();
+        if checked {
+            self.selected = self.visible().into_iter().map(|o| o.key).collect();
+        }
     }
     pub fn disabled(&self) -> bool {
         self.bucket.is_empty() || self.loading || self.is_busy()
@@ -469,16 +479,14 @@ impl Workspace {
         self.trash_check_revision += 1;
         self.bucket_revision += 1;
         self.object_revision += 1;
-        self.info_revision += 1;
         self.buckets.clear();
         self.bucket.clear();
         self.clear_list_page();
-        self.selected.clear();
+        self.clear_selection();
         self.park_tree_scan();
         self.tree.clear();
         self.prefix.clear();
         self.error.clear();
-        self.info = None;
         self.clear_search();
         self.loading = false;
         self.bucket_loading = !self.active_id.is_empty();
@@ -509,17 +517,12 @@ impl Workspace {
     }
     fn load_objects_cached(&mut self, append: bool, reuse: bool) {
         self.check_trash_availability(false);
+        self.object_revision += 1;
         if append {
             self.cancel_auto_location();
-        }
-        self.object_revision += 1;
-        self.info_revision += 1;
-        if !append {
+        } else {
             self.clear_list_page();
-            self.selected.clear();
-            self.tree.selected.clear();
-            self.info = None;
-            self.info_error.clear();
+            self.clear_selection();
         }
         self.loading = false;
         self.error.clear();
@@ -863,14 +866,6 @@ impl Workspace {
         if !self.tree.selected.remove(&key) {
             self.tree.selected.insert(key);
         }
-        self.selection_changed();
-    }
-
-    pub fn inspect_tree_node(&mut self, key: TreeKey) {
-        self.cancel_auto_location();
-        self.tree.selected = BTreeSet::from([key]);
-        self.show_info = true;
-        self.selection_changed();
     }
 
     fn update_tree_rows(&mut self) {
@@ -976,8 +971,7 @@ impl Workspace {
     }
 
     fn set_tree_rows(&mut self, rows: Vec<TreeRow>) {
-        let selected = self.tree.selected.len();
-        if selected != 0 {
+        if !self.tree.selected.is_empty() {
             self.tree.selected = rows
                 .iter()
                 .filter_map(TreeRow::entry)
@@ -986,8 +980,12 @@ impl Workspace {
                 .collect();
         }
         self.tree.rows = Rc::new(rows);
-        if selected != self.tree.selected.len() {
-            self.selection_changed();
+        if self
+            .inspected
+            .as_ref()
+            .is_some_and(|key| self.tree.entry(key).is_none())
+        {
+            self.close_info();
         }
     }
 
@@ -1041,28 +1039,49 @@ impl Workspace {
         }
     }
 
-    pub fn selection_changed(&mut self) {
+    pub fn inspected_object(&self) -> Option<S3Object> {
+        let key = self.inspected.as_ref()?;
+        if self.object_view == ObjectView::Tree {
+            self.tree.entry(key).map(TreeEntry::object)
+        } else {
+            self.objects
+                .iter()
+                .find(|o| o.key == key.key && o.folder == key.folder)
+                .cloned()
+        }
+    }
+    pub fn close_info(&mut self) {
         self.info_revision += 1;
+        self.inspected = None;
+        self.show_info = false;
         self.info = None;
         self.info_error.clear();
-        if let Some(first) = self.first().filter(|o| self.show_info && !o.folder) {
+    }
+    pub fn toggle_info(&mut self) {
+        if self.show_info {
+            self.close_info();
+        } else if let Some(object) = self.first() {
+            self.inspect(object.key, object.folder);
+        } else {
+            self.show_info = true;
+        }
+    }
+    pub fn inspect(&mut self, key: String, folder: bool) {
+        self.cancel_auto_location();
+        self.close_info();
+        self.show_info = true;
+        if !folder {
             let mut args = self.args();
-            args["key"] = json!(first.key);
+            args["key"] = json!(key);
             self.request("object_info", args, Pending::Info(self.info_revision));
         }
+        self.inspected = Some(TreeKey { key, folder });
     }
     pub fn toggle(&mut self, key: &str) {
         self.cancel_auto_location();
         if !self.selected.remove(key) {
             self.selected.insert(key.into());
         }
-        self.selection_changed();
-    }
-    pub fn inspect(&mut self, key: String) {
-        self.cancel_auto_location();
-        self.selected = HashSet::from([key]);
-        self.show_info = true;
-        self.selection_changed();
     }
     pub fn sort_by(&mut self, sort: Sort) {
         self.cancel_auto_location();
@@ -1321,6 +1340,10 @@ impl Workspace {
         self.load_objects_cached(false, located.is_none());
         if let Some((object, info)) = located {
             self.selected.insert(object.key.clone());
+            self.inspected = Some(TreeKey {
+                key: object.key.clone(),
+                folder: object.folder,
+            });
             self.located = Some((object.key.clone(), self.object_revision));
             self.objects.push(object);
             self.show_info = true;
@@ -1677,17 +1700,15 @@ impl Workspace {
         self.dialog_error.clear();
         self.request(command, args, Pending::Submit(dialog));
     }
-    pub fn download(&mut self) {
-        if self.is_busy() {
+    pub fn download(&mut self, object: S3Object) {
+        if self.is_busy() || object.folder {
             return;
         }
-        if let Some(first) = self.first().filter(|o| !o.folder) {
-            let mut args = self.args();
-            args["key"] = json!(first.key);
-            self.busy = true;
-            self.error.clear();
-            self.request("download_object", args, Pending::Download);
-        }
+        let mut args = self.args();
+        args["key"] = json!(object.key);
+        self.busy = true;
+        self.error.clear();
+        self.request("download_object", args, Pending::Download);
     }
     pub fn share(&mut self) {
         if self.is_busy() {
@@ -2402,6 +2423,54 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspection_ignores_late_details_and_errors_without_retargeting_a_batch() {
+        let (backend, _receiver) = Backend::open(true).unwrap();
+        let mut workspace = Workspace::new(backend);
+        workspace.active_id = "demo-aws".into();
+        workspace.bucket = "studio-assets".into();
+        workspace.objects = ["first", "second", "third"]
+            .map(|key| S3Object {
+                key: key.into(),
+                folder: false,
+                size: 1,
+                storage_class: String::new(),
+                modified: String::new(),
+            })
+            .into();
+        workspace.toggle("first");
+        workspace.inspect("first".into(), false);
+        let first = workspace.next_request;
+        workspace.inspect("second".into(), false);
+        let second = workspace.next_request;
+        workspace.inspect("third".into(), false);
+        let third = workspace.next_request;
+        workspace.toggle("second");
+        workspace.toggle("second");
+        let metadata = |etag| {
+            Ok(json!({
+                "size": 3, "contentType": "text/plain", "etag": etag, "modified": "", "metadata": {}
+            }))
+        };
+        workspace.receive_response(third, metadata("latest"));
+        workspace.receive_response(first, metadata("stale"));
+        workspace.receive_response(second, Err("stale error".into()));
+        assert_eq!(workspace.first().unwrap().key, "first");
+        assert_eq!(workspace.inspected_object().unwrap().key, "third");
+        assert_eq!(workspace.info.as_ref().unwrap().etag, "latest");
+        assert!(workspace.info_error.is_empty());
+
+        workspace.inspect("second".into(), false);
+        let pending = workspace.next_request;
+        assert!(workspace.info.is_none());
+        workspace.navigate("studio-assets".into(), "next/".into());
+        workspace.receive_response(pending, metadata("previous directory"));
+        assert_eq!(workspace.selection_count(), 0);
+        assert!(!workspace.show_info);
+        assert!(workspace.inspected.is_none());
+        assert!(workspace.info.is_none());
+    }
 
     #[test]
     fn cached_navigation_does_not_request_objects_but_refresh_does() {

@@ -44,7 +44,7 @@ On Linux, run and unlock a Secret Service keyring such as GNOME Keyring, and pro
 
 Choose Add Account and enter a name, Access Key ID, Secret Access Key, and Region. AWS usually needs no Endpoint; bucket regions are detected automatically. Temporary credentials also need a Session Token. For MinIO, use an Endpoint such as `http://localhost:9000`, Region `us-east-1`, and path-style addressing. Use HTTPS in production.
 
-Your account needs the S3 permissions required by each operation. Double-click folders to browse and files to show details. Select objects to download, copy, share, or delete. Folder deletion recursively deletes its contents after confirmation. Uploads overwrite matching object names; share links are valid for 1 hour and may expire earlier with temporary credentials.
+Your account needs the S3 permissions required by each operation. Click a folder to open it or a file to see its details. In tree view, use the arrows to expand or collapse folders. Use checkboxes to select items for download, copy, sharing, or deletion. Right-click a breadcrumb and choose Copy to copy its full S3 path. In the search field, Copy takes only the selected text. Folder deletion recursively deletes its contents after confirmation. Uploads overwrite matching object names; share links are valid for 1 hour and may expire earlier with temporary credentials.
 
 ### Language, theme, and transfers
 

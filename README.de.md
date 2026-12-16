@@ -44,7 +44,7 @@ Starten und entsperren Sie unter Linux einen Secret-Service-Schlüsselbund wie G
 
 Wählen Sie Konto hinzufügen und geben Sie Name, Access Key ID, Secret Access Key und Region ein. Bei AWS ist Endpoint normalerweise nicht erforderlich; die Bucket-Region wird automatisch erkannt. Temporäre Zugangsdaten benötigen zusätzlich ein Session Token. MinIO-Beispiel: Endpoint `http://localhost:9000`, Region `us-east-1`, pfadbasierte Adressierung aktiviert. Verwenden Sie im Produktivbetrieb HTTPS.
 
-Das Konto benötigt die passenden S3-Berechtigungen. Doppelklicken Sie Ordner zum Öffnen oder Dateien für Details. Wählen Sie Objekte zum Herunterladen, Kopieren, Teilen oder Löschen. Ordner werden nach Bestätigung mit ihrem gesamten Inhalt gelöscht. Uploads überschreiben gleichnamige Objekte. Freigabelinks gelten 1 Stunde und können durch ablaufende temporäre Zugangsdaten früher ungültig werden.
+Das Konto benötigt die passenden S3-Berechtigungen. Klicken Sie auf einen Ordner, um ihn zu öffnen, oder auf eine Datei, um Details anzuzeigen. In der Baumansicht klappen Sie Ordner mit den Pfeilen auf und zu. Wählen Sie Einträge zum Herunterladen, Kopieren, Teilen oder Löschen per Kontrollkästchen aus. Klicken Sie mit der rechten Maustaste auf einen Pfadabschnitt und wählen Sie „Kopieren“, um seinen vollständigen S3-Pfad zu kopieren. Im Suchfeld wird nur der markierte Text kopiert. Ordner werden nach Bestätigung mit ihrem gesamten Inhalt gelöscht. Uploads überschreiben gleichnamige Objekte. Freigabelinks gelten 1 Stunde und können durch ablaufende temporäre Zugangsdaten früher ungültig werden.
 
 ### Sprache, Design und Übertragungen
 

@@ -724,9 +724,13 @@ fn preview(
         )),
         "list_transfers" => Ok(json!([])),
         "get_transfer_settings" => Ok(json!({"concurrency":8})),
-        "object_info" => Ok(
-            json!({"size":2488000,"contentType":"application/octet-stream","etag":"preview-object","modified":"2026-10-09T08:30:00Z","metadata":{}}),
-        ),
+        "object_info" => {
+            let key = args["key"].as_str().unwrap_or_default();
+            match preview_location(key, true)? {
+                s3::PathTarget::Object { info, .. } => value(Ok(info)),
+                s3::PathTarget::Directory { .. } => unreachable!("object-only lookup"),
+            }
+        }
         _ => Err(crate::i18n::t("当前是界面预览。请在桌面应用中连接真实账户。").into()),
     }
 }
