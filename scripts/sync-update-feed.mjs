@@ -2,15 +2,29 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { appConfig, releasePackages } from "./app-config.mjs";
+import {
+  appConfig,
+  checkApplicationVersions,
+  releasePackages,
+} from "./app-config.mjs";
 
 const repo = "eyotang/s3studio";
 const target = "s3studio/latest.json";
+const publicUrl = `https://app-update.bensetang.workers.dev/${target}`;
 const { version } = appConfig;
 const tag = `v${version}`;
 
 const github = {
+  publicManifest: async () => {
+    const response = await fetch(publicUrl, {
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+  },
   latest: () =>
     JSON.parse(execFileSync("gh", ["api", `repos/${repo}/releases/latest`])),
   download: () =>
@@ -94,8 +108,10 @@ function verifyManifest(release, bytes) {
     throw new Error(`latest.json does not match ${tag}`);
 
   asset("SHA256SUMS.txt");
+  const urls = new Set();
   for (const [, suffix, key] of releasePackages) {
     const file = asset(`S3-Studio_${version}_${suffix}`);
+    urls.add(file.browser_download_url);
     if (key && data.platforms[key]?.url !== file.browser_download_url)
       throw new Error(`Missing or incorrect installer for ${key}`);
   }
@@ -110,17 +126,46 @@ function verifyManifest(release, bytes) {
     const file = asset(entry.url.slice(base.length));
     if (file.digest !== `sha256:${entry.sha256}`)
       throw new Error(`Installer SHA-256 mismatch for ${key}`);
+    urls.add(entry.url);
   }
-  return data.platforms;
+  return urls;
 }
 
-export function syncUpdateFeed(directory, ref, source = github) {
+function verifiedManifest(ref, source) {
   if (ref !== `v${stableVersion(version)}`)
     throw new Error("Release tag mismatch");
   const release = publishedRelease(source);
   const bytes = source.download();
-  const platforms = verifyManifest(release, bytes);
-  for (const { url } of Object.values(platforms)) source.checkUrl(url);
+  for (const url of verifyManifest(release, bytes)) source.checkUrl(url);
+  return bytes;
+}
+
+export async function verifyPublicFeed(ref, source = github, waits = [0]) {
+  const bytes = verifiedManifest(ref, source);
+  for (const ms of waits) {
+    await delay(ms);
+    let current;
+    try {
+      current = await source.publicManifest();
+    } catch (error) {
+      console.warn(`Cannot read ${publicUrl}: ${error.message}`);
+      continue;
+    }
+    if (bytes.equals(current)) {
+      // The latest release can change while waiting for the publisher or CDN.
+      verifyManifest(publishedRelease(source), bytes);
+      console.log(`Verified ${publicUrl} against ${tag} latest.json`);
+      return;
+    }
+    console.warn(`Waiting for ${publicUrl} to match ${tag} latest.json`);
+  }
+  throw new Error(
+    `Public manifest did not match ${tag}. Check app-update main and deployment.`,
+  );
+}
+
+export function syncUpdateFeed(directory, ref, source = github) {
+  const bytes = verifiedManifest(ref, source);
 
   const git = (...args) =>
     execFileSync("git", args, { cwd: directory, stdio: "pipe" });
@@ -179,7 +224,16 @@ export function syncUpdateFeed(directory, ref, source = github) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (!process.argv[2])
-    throw new Error("Usage: sync-update-feed.mjs APP_UPDATE_CHECKOUT");
-  syncUpdateFeed(process.argv[2], process.env.GITHUB_REF_NAME);
+  await checkApplicationVersions();
+  const ref = process.env.GITHUB_REF_NAME;
+  const mode = process.argv[2];
+  if (mode === "--verify-public") {
+    await verifyPublicFeed(ref, github, [0, ...Array(16).fill(30000)]);
+  } else if (mode) {
+    syncUpdateFeed(mode, ref);
+  } else {
+    throw new Error(
+      "Usage: sync-update-feed.mjs APP_UPDATE_CHECKOUT | --verify-public",
+    );
+  }
 }

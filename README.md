@@ -211,7 +211,7 @@ Windows Release 构建后可运行 `powershell -NoProfile -File scripts/smoke-de
 
 发布时遵循 [AGENTS.md](AGENTS.md)，并维护 `docs/releases/<版本>.md` 中的版本说明。每个版本的 GitHub Release 描述必须包含 macOS 的 `xattr` 处理命令。
 
-正式发布成功后，工作流会校验 GitHub Release 的 `latest.json` 及安装包，并将原始清单同步到 `eyotang/app-update` 的 `main` 分支下的 `s3studio/latest.json`。应用内更新器仍从 GitHub Releases 读取清单。跨仓授权、部署校验和单独重试方法见[发布规则](AGENTS.md#正式发布必须同步更新清单)。
+正式发布成功后，工作流会校验 GitHub Release 的 `latest.json` 及安装包，并将原始清单同步到 `eyotang/app-update` 的 `main` 分支下的 `s3studio/latest.json`。未配置跨仓密钥时，发布者须在本机同步。工作流会核对公网文件与正式附件是否逐字节一致。应用内更新器仍从 GitHub Releases 读取清单。授权、部署校验和单独重试方法见[发布规则](AGENTS.md#正式发布必须同步更新清单)。
 
 翻译文件位于 `src-core/locales/`，以中文原文为键。修改后运行 `node scripts/sync-i18n.mjs` 同步动态文案，再格式化 Rust 并运行测试。
 

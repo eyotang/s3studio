@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { appConfig, releasePackages } from "../scripts/app-config.mjs";
-import { syncUpdateFeed } from "../scripts/sync-update-feed.mjs";
+import {
+  syncUpdateFeed,
+  verifyPublicFeed,
+} from "../scripts/sync-update-feed.mjs";
 
 const { version } = appConfig;
 const tag = `v${version}`;
@@ -86,7 +89,7 @@ test("sync preserves all bytes, including extra platforms and signatures, and is
   const { checkout, remote } = repository(t);
   const source = fixture();
   syncUpdateFeed(checkout, tag, source);
-  assert.equal(source.checked.length, 4);
+  assert.equal(new Set(source.checked).size, releasePackages.length);
   assert.deepEqual(remote("show", `main:${file}`), source.bytes);
   assert.equal(
     remote("diff", "--name-only", "main^", "main").toString().trim(),
@@ -95,6 +98,37 @@ test("sync preserves all bytes, including extra platforms and signatures, and is
   const head = remote("rev-parse", "main");
   syncUpdateFeed(checkout, tag, source);
   assert.deepEqual(remote("rev-parse", "main"), head);
+});
+
+test("publisher sync requires the exact public bytes and a still-current release", async () => {
+  const source = fixture();
+  let reads = 0;
+  source.publicManifest = async () => {
+    if (++reads === 1) return Buffer.from("stale");
+    return source.bytes;
+  };
+  await verifyPublicFeed(tag, source, [0, 0]);
+  assert.equal(reads, 2);
+  assert.equal(new Set(source.checked).size, releasePackages.length);
+  source.publicManifest = async () =>
+    Buffer.from(source.bytes.toString().trim());
+  await assert.rejects(verifyPublicFeed(tag, source), /did not match/);
+  source.publicManifest = async () => {
+    throw new Error("HTTP 404");
+  };
+  await assert.rejects(verifyPublicFeed(tag, source), /did not match/);
+  source.publicManifest = async () => {
+    source.release.tag_name = `v${newer}`;
+    return source.bytes;
+  };
+  await assert.rejects(
+    verifyPublicFeed(tag, source),
+    /latest published stable/,
+  );
+  const draft = fixture();
+  draft.release.draft = true;
+  await assert.rejects(verifyPublicFeed(tag, draft), /latest published stable/);
+  await assert.rejects(verifyPublicFeed("v0.0.1", fixture()), /tag mismatch/);
 });
 
 test("only a public stable release with matching downloadable assets may update the feed", (t) => {
