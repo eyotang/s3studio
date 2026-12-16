@@ -9,7 +9,11 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { appConfig, checkApplicationVersions } from "./app-config.mjs";
+import {
+  appConfig,
+  checkApplicationVersions,
+  releasePackages,
+} from "./app-config.mjs";
 
 const [input, output] = process.argv.slice(2);
 if (!input || !output)
@@ -30,24 +34,11 @@ async function walk(directory) {
 }
 
 const files = await walk(input);
-const packages = [
-  [".exe", "windows_x64-setup.exe"],
-  [".msi", "windows_x64.msi"],
-  [".dmg", "macOS_universal.dmg"],
-  [".deb", "ubuntu22.04_amd64.deb"],
-  [".AppImage", "linux_x86_64.AppImage"],
-  [".pkg.tar.zst", "omarchy_x86_64.pkg.tar.zst"],
-];
 await mkdir(output, { recursive: true });
 if ((await readdir(output)).length) throw new Error("Output must be empty");
 const checksums = [];
 const platforms = {};
-const platformNames = {
-  ".exe": "windows-x86_64-nsis",
-  ".msi": "windows-x86_64-msi",
-  ".AppImage": "linux-x86_64-appimage",
-};
-for (const [extension, suffix] of packages) {
+for (const [extension, suffix, platform] of releasePackages) {
   const matches = files.filter((file) => file.endsWith(extension));
   if (matches.length !== 1)
     throw new Error(
@@ -69,8 +60,8 @@ for (const [extension, suffix] of packages) {
   const sha256 = hash.digest("hex");
   checksums.push(`${sha256}  ${name}`);
   console.log(`${name}: ${size} bytes`);
-  if (platformNames[extension]) {
-    platforms[platformNames[extension]] = {
+  if (platform) {
+    platforms[platform] = {
       sha256,
       url: `https://github.com/eyotang/s3studio/releases/download/v${version}/${name}`,
     };
