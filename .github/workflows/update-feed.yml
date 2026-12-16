@@ -1,0 +1,48 @@
+name: Sync S3 Studio update manifest
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3studio-public-update-feed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'eyotang/s3studio' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: release
+    env:
+      HAS_WRITE_ACCESS: ${{ secrets.APP_UPDATE_TOKEN != '' || secrets.APP_UPDATE_DEPLOY_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Check out app-update for automatic sync
+        if: env.HAS_WRITE_ACCESS == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: eyotang/app-update
+          ref: main
+          path: app-update
+          ssh-key: ${{ secrets.APP_UPDATE_DEPLOY_KEY }}
+          token: ${{ secrets.APP_UPDATE_TOKEN || github.token }}
+      - name: Verify the published assets and sync only s3studio/latest.json
+        if: env.HAS_WRITE_ACCESS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-update-feed.mjs app-update
+      - name: Request publisher sync when cross-repository credentials are absent
+        if: env.HAS_WRITE_ACCESS != 'true'
+        run: echo "::notice::Publisher must run sync-update-feed.mjs locally as described in AGENTS.md. Waiting for deployment."
+      - name: Require public manifest to match the verified release byte for byte
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-update-feed.mjs --verify-public

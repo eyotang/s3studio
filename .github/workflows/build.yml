@@ -70,7 +70,7 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $tools
           "WIX_BIN=$tools" >> $env:GITHUB_ENV
       - name: Test release manifests
-        run: node --test tests/release-manifest.test.mjs
+        run: node --test tests/release-manifest.test.mjs tests/update-feed.test.mjs
       - name: Rust tests
         shell: bash
         run: |
@@ -174,3 +174,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/publish-release.mjs artifacts/release
+  sync-update-feed:
+    needs: release
+    uses: ./.github/workflows/update-feed.yml
