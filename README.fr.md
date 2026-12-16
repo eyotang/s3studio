@@ -44,7 +44,7 @@ Sous Linux, démarrez et déverrouillez un trousseau Secret Service, par exemple
 
 Choisissez Ajouter un compte, puis indiquez le nom, Access Key ID, Secret Access Key et Region. Pour AWS, Endpoint est généralement inutile et la région du compartiment est détectée automatiquement. Les identifiants temporaires exigent aussi Session Token. Exemple MinIO : Endpoint `http://localhost:9000`, Region `us-east-1`, adressage par chemin activé. Utilisez HTTPS en production.
 
-Le compte doit disposer des permissions S3 nécessaires. Double-cliquez sur un dossier pour l’ouvrir ou sur un fichier pour afficher ses détails. Sélectionnez des objets pour télécharger, copier, partager ou supprimer. Supprimer un dossier supprime tout son contenu après confirmation. Les téléversements écrasent les objets de même nom. Les liens sont valables 1 heure, éventuellement moins si les identifiants temporaires expirent.
+Le compte doit disposer des permissions S3 nécessaires. Cliquez sur un dossier pour l’ouvrir ou sur un fichier pour afficher ses détails. Dans l’arborescence, les flèches permettent de développer ou de réduire les dossiers. Cochez les éléments à télécharger, copier, partager ou supprimer. Faites un clic droit sur un élément du fil d’Ariane et choisissez Copier pour copier son chemin S3 complet. Dans le champ de recherche, seul le texte sélectionné est copié. Supprimer un dossier supprime tout son contenu après confirmation. Les téléversements écrasent les objets de même nom. Les liens sont valables 1 heure, éventuellement moins si les identifiants temporaires expirent.
 
 ### Langue, thème et transferts
 

@@ -67,6 +67,201 @@ fn search_clear_is_inside_the_field_and_returns_keyboard_focus() {
 }
 
 #[test]
+fn row_clicks_browse_while_only_checkboxes_change_the_batch() {
+    use nsh_core::{Checked, geometry::point};
+
+    let mut app = preview();
+    let folder = "id:object-check-Brand assets/";
+    let file = "id:object-check-Brand guidelines.pdf";
+    let checked = |app: &Headless, id| app.screen().accessibility_state(id).unwrap().checked;
+    app.right_click("id:object-Brand assets/").unwrap();
+    app.drag("id:object-Brand assets/", point(px(0.0), px(54.0)))
+        .unwrap();
+    assert!(!app.screen().matches("id:breadcrumb-Brand assets/").unwrap());
+    assert!(!app.screen().matches("id:delete-selection").unwrap());
+    let bounds = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("object-check-Brand assets/"))
+        .unwrap()
+        .bounds;
+    assert_eq!(bounds.size.width, px(42.0));
+    assert!(bounds.size.height >= px(40.0));
+    app.press_at(folder, point(px(2.0), px(5.0))).unwrap();
+    app.press(file).unwrap();
+    assert_eq!(checked(&app, "id:select-all"), Some(Checked::Mixed));
+    assert!(!app.screen().matches("id:object-inspector").unwrap());
+
+    app.press("id:object-Homepage exploration.fig").unwrap();
+    app.wait_for("id:inspector-download").unwrap();
+    app.press("id:object-size-Mountain retreat.jpg").unwrap();
+    app.wait_for("application/octet-stream").unwrap();
+    assert_eq!(app.screen().count("text:6.4 MB").unwrap(), 2);
+    assert_eq!(
+        checked(&app, "id:object-check-Mountain retreat.jpg"),
+        Some(Checked::False)
+    );
+    assert_eq!(checked(&app, file), Some(Checked::True));
+    assert_eq!(checked(&app, folder), Some(Checked::True));
+    app.press("id:delete-selection").unwrap();
+    app.wait_for("id:delete-list").unwrap();
+    app.press_key("escape").unwrap();
+
+    app.press("id:select-all").unwrap();
+    assert_eq!(checked(&app, "id:select-all"), Some(Checked::True));
+    app.press("id:select-all").unwrap();
+    app.wait_for_gone("id:delete-selection", WAIT).unwrap();
+    assert!(app.screen().matches("id:inspector-download").unwrap());
+    app.press(file).unwrap();
+    app.press("id:more-Brand assets/").unwrap();
+    app.wait_for_gone("id:inspector-download", WAIT).unwrap();
+    assert_eq!(checked(&app, file), Some(Checked::True));
+    app.press("id:object-Brand assets/").unwrap();
+    app.wait_for("id:object-Brand assets/Logo.svg").unwrap();
+    assert!(!app.screen().matches("id:delete-selection").unwrap());
+    assert!(!app.screen().matches("id:object-inspector").unwrap());
+
+    // A double click can end over a new row in the next directory.
+    let row = app
+        .screen()
+        .press_target("id:object-Brand assets/Guides/")
+        .unwrap()
+        .unwrap();
+    app.engine().control().dispatch_event(
+        row,
+        nsh_core::EventKind::Press,
+        nsh_core::EventPayload::Press(PressEvent {
+            clicks: 2,
+            ..Default::default()
+        }),
+    );
+    app.settle();
+    assert!(
+        !app.screen()
+            .matches("id:breadcrumb-Brand assets/Guides/")
+            .unwrap()
+    );
+    app.press("id:object-Brand assets/Logo.svg").unwrap();
+    app.wait_for("Brand assets/Logo.svg").unwrap();
+    assert!(!app.screen().matches("id:delete-selection").unwrap());
+}
+
+#[test]
+fn grid_and_tree_keep_checkboxes_separate_from_browsing() {
+    let mut app = preview();
+    app.press("id:grid-view").unwrap();
+    app.press("id:card-check-Brand assets/").unwrap();
+    app.wait_for("id:delete-selection").unwrap();
+    assert!(!app.screen().matches("id:object-inspector").unwrap());
+    app.press("id:card-Brand guidelines.pdf").unwrap();
+    app.wait_for("id:inspector-download").unwrap();
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:card-check-Brand assets/")
+            .unwrap()
+            .checked,
+        Some(nsh_core::Checked::True)
+    );
+    app.press("id:card-Brand assets/").unwrap();
+    app.wait_for("id:card-Brand assets/Logo.svg").unwrap();
+    assert!(!app.screen().matches("id:delete-selection").unwrap());
+    app.press("id:tree-view").unwrap();
+    app.wait_for("id:tree-totals").unwrap();
+    app.press("id:tree-check-folder-Brand assets/Guides/")
+        .unwrap();
+    app.press("id:tree-file-Brand assets/Logo.svg").unwrap();
+    app.wait_for("Brand assets/Logo.svg").unwrap();
+    assert_eq!(
+        app.screen()
+            .accessibility_state("id:tree-check-folder-Brand assets/Guides/")
+            .unwrap()
+            .checked,
+        Some(nsh_core::Checked::True)
+    );
+    app.press("id:tree-folder-Brand assets/Guides/").unwrap();
+    app.wait_for("id:breadcrumb-Brand assets/Guides/").unwrap();
+    app.wait_for("id:tree-file-Brand assets/Guides/Typography.txt")
+        .unwrap();
+    assert!(!app.screen().matches("id:delete-selection").unwrap());
+    assert!(!app.screen().matches("id:object-inspector").unwrap());
+}
+
+#[test]
+fn breadcrumb_copy_uses_the_clicked_ancestor_without_navigating() {
+    let mut app = preview();
+    let parent = "id:breadcrumb-Brand assets/";
+    let current = "id:breadcrumb-Brand assets/Guides/";
+    app.press("id:object-Brand assets/").unwrap();
+    app.wait_for("id:object-Brand assets/Guides/").unwrap();
+    app.press("id:object-Brand assets/Guides/").unwrap();
+    app.wait_for(current).unwrap();
+    for (node, path) in [
+        ("id:root-directory", "s3://studio-assets/"),
+        (parent, "s3://studio-assets/Brand assets/"),
+        (current, "s3://studio-assets/Brand assets/Guides/"),
+    ] {
+        app.right_click(node).unwrap();
+        app.choose_menu_item(i18n::t("复制")).unwrap();
+        assert_eq!(app.screen().clipboard(), Some(path));
+        assert!(app.screen().matches(current).unwrap());
+        assert!(!app.screen().matches("id:close-error").unwrap());
+    }
+    app.press(parent).unwrap();
+    app.wait_for_gone(current, WAIT).unwrap();
+    app.wait_for("id:object-Brand assets/Logo.svg").unwrap();
+}
+
+#[test]
+fn search_menu_copies_only_the_original_utf16_selection() {
+    use nsh_core::{EventKind, EventPayload, PayloadValue};
+    let mut app = preview();
+    let input = "id:object-search";
+    let prefix = "s3://studio-assets/📁/";
+    let selected = " 中文//路径 🗂 ";
+    let path = format!("{prefix}{selected}/file.txt");
+    app.type_text(input, &path).unwrap();
+    app.right_click(input).unwrap();
+    assert!(
+        app.menu()
+            .unwrap()
+            .iter()
+            .any(|item| item.label == i18n::t("复制") && item.disabled)
+    );
+    app.close_menu().unwrap();
+
+    // The headless input only sends caret events; replay a desktop selection.
+    let field = app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| node.test_id.as_deref() == Some("object-search"))
+        .unwrap();
+    let start = prefix.encode_utf16().count();
+    let end = start + selected.encode_utf16().count();
+    app.engine().control().dispatch_event(
+        field.id,
+        EventKind::SelectionChange,
+        EventPayload::Map(vec![
+            ("start", PayloadValue::Number(start as f64)),
+            ("end", PayloadValue::Number(end as f64)),
+        ]),
+    );
+    app.right_click(input).unwrap();
+    app.choose_menu_item(i18n::t("复制")).unwrap();
+    assert_eq!(app.screen().clipboard(), Some(selected));
+    assert_eq!(app.screen().input_text(input).unwrap(), Some(path.as_str()));
+    assert!(!app.screen().matches("id:close-error").unwrap());
+    app.right_click(input).unwrap();
+    app.choose_menu_item(i18n::t("删除")).unwrap();
+    assert_eq!(
+        app.screen().input_text(input).unwrap(),
+        Some("s3://studio-assets/📁//file.txt")
+    );
+    assert_eq!(app.screen().clipboard(), Some(selected));
+}
+
+#[test]
 fn search_selection_grid_and_delete_confirmation() {
     let mut app = preview();
     app.type_text("id:object-search", "guidelines").unwrap();
@@ -238,18 +433,18 @@ fn tree_view_expands_levels_and_displays_parent_size_shares() {
         app.screen().accessibility_state(folder).unwrap().expanded,
         Some(false)
     );
-    app.press(folder).unwrap();
+    app.press("id:tree-expand-Brand assets/").unwrap();
     app.wait_for(guides).unwrap();
     app.wait_for("97.5%").unwrap();
     assert_eq!(app.screen().accessibility_level(guides).unwrap(), Some(2));
     assert!(!app.screen().matches(file).unwrap());
-    app.press(guides).unwrap();
+    app.press("id:tree-expand-Brand assets/Guides/").unwrap();
     app.wait_for(file).unwrap();
     assert_eq!(app.screen().accessibility_level(file).unwrap(), Some(3));
     app.press("id:tree-sort-count").unwrap();
     app.wait_for_gone("id:tree-querying", WAIT).unwrap();
     app.wait_for(file).unwrap();
-    app.press(guides).unwrap();
+    app.press("id:tree-expand-Brand assets/Guides/").unwrap();
     app.wait_for_gone(file, WAIT).unwrap();
     app.press("id:list-view").unwrap();
     app.wait_for("id:object-Brand assets/").unwrap();
@@ -264,7 +459,6 @@ fn tree_search_reveals_matches_and_clears_hidden_selections() {
     app.press("id:tree-view").unwrap();
     app.wait_for("id:tree-totals").unwrap();
     app.type_text("id:object-search", "usage").unwrap();
-    let guides = "id:tree-folder-Brand assets/Guides/";
     let file = "id:tree-file-Brand assets/Guides/Usage.pdf";
     app.wait_for(file).unwrap();
     assert!(
@@ -278,10 +472,10 @@ fn tree_search_reveals_matches_and_clears_hidden_selections() {
     app.press("id:delete-selection").unwrap();
     app.wait_for("id:delete-list").unwrap();
     app.press_key("escape").unwrap();
-    app.press(guides).unwrap();
+    app.press("id:tree-expand-Brand assets/Guides/").unwrap();
     app.wait_for_gone(file, WAIT).unwrap();
     app.wait_for_gone("id:delete-selection", WAIT).unwrap();
-    app.press(guides).unwrap();
+    app.press("id:tree-expand-Brand assets/Guides/").unwrap();
     app.wait_for(file).unwrap();
     app.press(file).unwrap();
     app.wait_for("application/octet-stream").unwrap();
@@ -477,16 +671,15 @@ fn paused_scan() -> (Headless, std::sync::Arc<tokio::sync::Semaphore>) {
 #[test]
 fn lists_and_expands_a_cold_tree_before_the_size_scan_finishes() {
     let (mut app, gate) = paused_scan();
-    let folder = "id:tree-folder-Brand assets/";
     let guides = "id:tree-folder-Brand assets/Guides/";
     let file = "id:tree-file-Brand assets/Guides/Usage.pdf";
     let pending = "id:tree-size-pending-Brand assets/";
 
     app.wait_for(pending).unwrap();
     assert!(!app.screen().matches("id:tree-totals").unwrap());
-    app.press(folder).unwrap();
+    app.press("id:tree-expand-Brand assets/").unwrap();
     app.wait_for(guides).unwrap();
-    app.press(guides).unwrap();
+    app.press("id:tree-expand-Brand assets/Guides/").unwrap();
     app.wait_for(file).unwrap();
     app.press("id:tree-check-file-Brand assets/Guides/Usage.pdf")
         .unwrap();
@@ -520,7 +713,7 @@ fn canceled_size_scan_keeps_browsing_available() {
     app.press("id:tree-cancel-scan").unwrap();
     app.wait_for_gone("id:tree-size-pending-Brand assets/", WAIT)
         .unwrap();
-    app.press("id:tree-folder-Brand assets/").unwrap();
+    app.press("id:tree-expand-Brand assets/").unwrap();
     app.wait_for("id:tree-file-Brand assets/Logo.svg").unwrap();
     app.press("id:tree-rescan").unwrap();
     app.wait_for("id:tree-size-pending-Brand assets/").unwrap();
